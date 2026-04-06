@@ -1,0 +1,15 @@
+# environment files
+.env
+*.env
+
+# dependencies
+node_modules/
+
+# build output
+dist/
+
+# expo
+.expo/
+
+# misc
+design/

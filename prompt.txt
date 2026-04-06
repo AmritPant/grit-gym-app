@@ -1,0 +1,74 @@
+Name: GRIT
+Executive Summary
+
+A high-performance, cross-platform mobile application designed for lifters who want granular control over their data. The app focuses on "The Workout Lifecycle": Definition (Creating Exercises), Execution (Logging & Timers), and Analysis (Heat Maps & Exports).
+Tech Stack
+Frontend: React Native (utilizing Lucide-icons for UI).
+Backend: Node.js (Express) with a focus on RESTful architecture.
+Database: MongoDB (Primary store for flexible exercise schemas).
+Auth & Storage: Supabase (Auth, User Profiles, and Database Backups).
+
+1. Core Functional Requirements
+   A. The Exercise Engine (Definition vs. Instance)
+   The app must distinguish between an Exercise Template and a Logged Set.
+   Exercise Creation: Users define global exercises with the following metadata:
+   Name & Category: (Abs, Back, Biceps, Cardio, Chest, Legs, Shoulders, Triceps).
+   Type: Toggle between Weight & Reps or Distance & Time.
+   Notes: Static cues or tips for the movement.
+   Logging Flow: \* Search/Filter by category to find a template.
+   Input dynamic data: Sets, Reps, Weight (or Distance/Time).
+   Quick-Adjust UI: Stepper buttons (+/-) for rapid weight/rep entry.
+   B. Intelligent Rest Logic
+   Automatic Trigger: Upon clicking "Save Set" or "Log Exercise," a rest timer initiates immediately.
+   Configuration: Default 120s, but must be globally adjustable in settings or toggled off entirely.
+   System Notification: The timer should trigger a push notification or sound when reaching zero if the app is backgrounded.
+   C. Data Visualization
+   Calendar View: Visual indicators on days where workouts were logged.
+   Volume Heat Map: A GitHub-style contribution grid where intensity (color depth) is calculated by:
+   $$Total Volume = \sum (Sets \times Reps \times Weight)$$
+   Logic: For cardio, volume defaults to time or distance to ensure the heat map remains populated.
+
+2. System Settings & Customization
+   The Settings Screen acts as the command center for the app's behavior:
+   Localization: Toggle between Metric (kg) and Imperial (lbs).
+   Calendar Config: User selects "Week Start" (Monday vs. Sunday).
+   UI/UX: Dark Mode / Light Mode toggle.
+   Data Portability: \* CSV Export: Generate a spreadsheet of all logged entries.
+   Supabase Sync: One-tap manual backup and "Auto-Sync" toggle to persist MongoDB state to Supabase storage.
+
+3. Database Schema (Draft)
+   User Collection
+   JSON
+   {
+   "userId": "uuid",
+   "settings": {
+   "unit": "metric",
+   "restTimer": 120,
+   "theme": "dark",
+   "startOfWeek": "Monday"
+   }
+   }
+
+Exercise Template Collection
+JSON
+{
+"templateId": "uuid",
+"owner": "userId",
+"name": "Bench Press",
+"category": "Chest",
+"type": "weight_reps"
+}
+
+Workout Log Collection
+JSON
+{
+"logId": "uuid",
+"date": "ISOString",
+"exerciseId": "templateId",
+
+"data": [
+{ "set": 1, "weight": 60, "reps": 10 },
+{ "set": 2, "weight": 60, "reps": 8 }
+],
+"totalVolume": 1080
+}
