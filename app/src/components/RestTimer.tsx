@@ -1,13 +1,59 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Animated } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Animated, AppState, AppStateStatus, Platform } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
+import * as Notifications from 'expo-notifications';
 import { X } from 'lucide-react-native';
 import { Colors, FontFamily, Spacing } from '../constants/theme';
+
+// Configure how notifications are presented when app is foregrounded
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldSetBadge: false,
+  }),
+});
+
+async function scheduleTimerNotification(seconds: number): Promise<string | null> {
+  try {
+    const { status } = await Notifications.requestPermissionsAsync();
+    if (status !== 'granted') return null;
+
+    const id = await Notifications.scheduleNotificationAsync({
+      content: {
+        title: '🏋️ Rest Complete!',
+        body: 'Time to hit your next set. Go!',
+        sound: true,
+      },
+      trigger: { seconds, channelId: 'rest-timer' } as any,
+    });
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+async function cancelTimerNotification(id: string | null) {
+  if (id) {
+    try { await Notifications.cancelScheduledNotificationAsync(id); } catch { /* ignore */ }
+  }
+}
+
+// Set up Android notification channel once
+if (Platform.OS === 'android') {
+  Notifications.setNotificationChannelAsync('rest-timer', {
+    name: 'Rest Timer',
+    importance: Notifications.AndroidImportance.HIGH,
+    sound: 'default',
+    vibrationPattern: [0, 250, 250, 250],
+  });
+}
 
 interface RestTimerProps {
   totalSeconds: number;
   remainingSeconds: number;
+  endTime: number | null;
   onTick: (remaining: number) => void;
   onFinish: () => void;
   onSkip: () => void;
@@ -16,15 +62,36 @@ interface RestTimerProps {
 const RADIUS = 28;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 
-export function RestTimer({ totalSeconds, remainingSeconds, onTick, onFinish, onSkip }: RestTimerProps) {
+export function RestTimer({ totalSeconds, remainingSeconds, endTime, onTick, onFinish, onSkip }: RestTimerProps) {
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const appStateRef = useRef(AppState.currentState);
+  const notifIdRef = useRef<string | null>(null);
 
+  // Schedule notification when timer first mounts (only once, when remaining == total)
+  useEffect(() => {
+    if (remainingSeconds === totalSeconds && remainingSeconds > 0) {
+      scheduleTimerNotification(remainingSeconds).then((id) => {
+        notifIdRef.current = id;
+      });
+    }
+    return () => {
+      // On unmount (skip or natural finish) cancel any pending notification
+      cancelTimerNotification(notifIdRef.current);
+      notifIdRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // run once on mount
+
+  // Foreground countdown tick
   useEffect(() => {
     intervalRef.current = setInterval(() => {
       const next = remainingSeconds - 1;
       if (next <= 0) {
         clearInterval(intervalRef.current!);
+        // Cancel notification — it may have already fired; cancel any leftover
+        cancelTimerNotification(notifIdRef.current);
+        notifIdRef.current = null;
         onFinish();
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } else {
@@ -34,6 +101,36 @@ export function RestTimer({ totalSeconds, remainingSeconds, onTick, onFinish, on
     return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
   }, [remainingSeconds]);
 
+  // Resume from background: recalculate remaining using wall-clock endTime
+  useEffect(() => {
+    const handleAppStateChange = (nextAppState: AppStateStatus) => {
+      if (appStateRef.current.match(/inactive|background/) && nextAppState === 'active') {
+        if (endTime) {
+          const now = Date.now();
+          const remaining = Math.max(0, Math.ceil((endTime - now) / 1000));
+          if (remaining <= 0) {
+            cancelTimerNotification(notifIdRef.current);
+            notifIdRef.current = null;
+            onFinish();
+          } else {
+            onTick(remaining);
+          }
+        }
+      }
+      appStateRef.current = nextAppState;
+    };
+
+    const subscription = AppState.addEventListener('change', handleAppStateChange);
+    return () => subscription.remove();
+  }, [endTime, onTick, onFinish]);
+
+  const handleSkip = () => {
+    cancelTimerNotification(notifIdRef.current);
+    notifIdRef.current = null;
+    onSkip();
+  };
+
+  // Pulse animation
   useEffect(() => {
     const pulse = Animated.loop(
       Animated.sequence([
@@ -82,7 +179,7 @@ export function RestTimer({ totalSeconds, remainingSeconds, onTick, onFinish, on
             origin="36, 36"
           />
         </Svg>
-        <TouchableOpacity style={styles.skipBtn} onPress={onSkip}>
+        <TouchableOpacity style={styles.skipBtn} onPress={handleSkip}>
           <X size={14} color={Colors.onSurfaceVariant} />
         </TouchableOpacity>
       </View>

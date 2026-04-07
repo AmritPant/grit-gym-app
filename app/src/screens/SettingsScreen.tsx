@@ -222,6 +222,34 @@ export function SettingsScreen() {
         </SettingCard>
 
         <SectionHeader
+          icon={<Database size={14} color={Colors.primary} strokeWidth={1.5} />}
+          title="WEIGHT CONFIG"
+        />
+        <SettingCard>
+          <SettingRow
+            label="WEIGHT INCREMENT"
+            sublabel="STEP SIZE FOR WEIGHT ADJUSTMENT"
+            right={
+              <View style={styles.stepperMini}>
+                <TouchableOpacity
+                  style={styles.stepperMiniBtn}
+                  onPress={() => updateSettings({ weightIncrement: Math.max(0.5, settings.weightIncrement - 0.5) })}
+                >
+                  <Minus size={14} color={Colors.primary} strokeWidth={2.5} />
+                </TouchableOpacity>
+                <Text style={styles.stepperMiniVal}>{settings.weightIncrement} {settings.unit === 'metric' ? 'KG' : 'LBS'}</Text>
+                <TouchableOpacity
+                  style={styles.stepperMiniBtn}
+                  onPress={() => updateSettings({ weightIncrement: Math.min(10, settings.weightIncrement + 0.5) })}
+                >
+                  <Plus size={14} color={Colors.primary} strokeWidth={2.5} />
+                </TouchableOpacity>
+              </View>
+            }
+          />
+        </SettingCard>
+
+        <SectionHeader
           icon={<Calendar size={14} color={Colors.primary} strokeWidth={1.5} />}
           title="CALENDAR CONFIG"
         />

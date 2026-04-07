@@ -26,7 +26,17 @@ router.put('/bulk', async (req: AuthRequest, res: Response) => {
 
   const { error } = await supabase
     .from('exercises')
-    .upsert(exercises.map(e => ({ ...e, user_id: req.userId! })));
+    .upsert(exercises.map(e => ({
+      id: e.id,
+      user_id: req.userId!,
+      name: e.name,
+      category: e.category,
+      type: e.type,
+      notes: e.notes ?? null,
+      difficulty: e.difficulty ?? null,
+      sub_type: e.subType ?? e.sub_type ?? null,
+      youtube_url: e.youtubeUrl ?? e.youtube_url ?? null,
+    })));
 
   if (error) {
     res.status(500).json({ error: error.message });

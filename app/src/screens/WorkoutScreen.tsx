@@ -8,6 +8,7 @@ import {
   Modal,
   FlatList,
 } from 'react-native';
+import YoutubePlayer from 'react-native-youtube-iframe';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   Trash2,
@@ -72,6 +73,7 @@ export function WorkoutScreen() {
     activeWorkout,
     startWorkout,
     logSet,
+    removeSet,
     finishWorkout,
     cancelWorkout,
     setActiveCurrentSet,
@@ -118,10 +120,16 @@ export function WorkoutScreen() {
   const totalVolume = useMemo(() => {
     if (!activeWorkout) return 0;
     return activeWorkout.loggedSets.reduce((sum, s) => {
-      if (s.weight && s.reps) return sum + s.weight * s.reps;
+      if (s.weight != null && s.reps != null) return sum + s.weight * s.reps;
       return sum;
     }, 0);
   }, [activeWorkout?.loggedSets]);
+
+  const getYoutubeId = (url?: string) => {
+    if (!url) return null;
+    const match = url.match(/(?:youtu\.be\/|youtube\.com\/(?:embed\/|v\/|watch\?v=|watch\?.+&v=))([^&]{11})/);
+    return match ? match[1] : null;
+  };
 
   const setsLeft = activeWorkout
     ? Math.max(0, activeWorkout.plannedSets - activeWorkout.loggedSets.length)
@@ -180,10 +188,29 @@ export function WorkoutScreen() {
           </View>
         </View>
 
+        {currentExercise?.notes && (
+          <View style={styles.notesContainer}>
+            <Text style={styles.notesLabel}>CUES & NOTES</Text>
+            <Text style={styles.notesText}>{currentExercise.notes}</Text>
+          </View>
+        )}
+
+        {currentExercise?.youtubeUrl && getYoutubeId(currentExercise.youtubeUrl) && (
+          <View style={styles.youtubeContainer}>
+            <YoutubePlayer
+              height={200}
+              play={false}
+              videoId={getYoutubeId(currentExercise.youtubeUrl)!}
+              initialPlayerParams={{ preventFullScreen: false, rel: false }}
+            />
+          </View>
+        )}
+
         {activeWorkout.restTimerActive && activeWorkout.restTimeRemaining > 0 && (
           <RestTimer
             totalSeconds={settings.restTimer}
             remainingSeconds={activeWorkout.restTimeRemaining}
+            endTime={activeWorkout.restTimerEndTime}
             onTick={setRestTimer}
             onFinish={deactivateRestTimer}
             onSkip={deactivateRestTimer}
@@ -192,29 +219,39 @@ export function WorkoutScreen() {
 
         {activeWorkout.loggedSets.length > 0 && (
           <View style={styles.executionLog}>
-            <View style={styles.logHeader}>
-              <Text style={styles.logTitle}>EXECUTION LOG</Text>
-              <Text style={styles.logColLabel}>
-                {isDistanceTime ? 'DIST (KM)' : `WEIGHT (${unit})`}
-              </Text>
-              <Text style={styles.logColLabel}>
-                {isDistanceTime ? 'TIME (MIN)' : 'REPS'}
-              </Text>
-            </View>
-            {activeWorkout.loggedSets.map((s) => (
-              <View key={s.set} style={styles.logRow}>
-                <Text style={styles.logSetNum}>{String(s.set).padStart(2, '0')}</Text>
-                <Text style={styles.logValue}>
-                  {isDistanceTime ? s.distance?.toFixed(1) : s.weight?.toFixed(1)}
-                </Text>
-                <Text style={styles.logValue}>
-                  {isDistanceTime ? s.time : s.reps}
-                </Text>
-                <View style={styles.checkIcon}>
-                  <Check size={14} color={Colors.primary} strokeWidth={3} />
-                </View>
+            <Text style={styles.executionLogTitle}>EXECUTION LOG</Text>
+            <View style={styles.tableContainer}>
+              <View style={styles.tableHeader}>
+                <Text style={styles.tableColHeader}>SET</Text>
+                <Text style={styles.tableColHeader}>{isDistanceTime ? 'DIST (KM)' : `WEIGHT (${unit})`}</Text>
+                <Text style={styles.tableColHeader}>{isDistanceTime ? 'TIME (MIN)' : 'REPS'}</Text>
+                <Text style={styles.tableColHeader}>ACTIONS</Text>
               </View>
-            ))}
+              {activeWorkout.loggedSets.map((s, index) => {
+                const isLast = index === activeWorkout.loggedSets.length - 1;
+                return (
+                  <View key={s.set} style={[styles.tableRow, isLast && styles.tableRowLast]}>
+                    <View style={styles.tableCell}>
+                      <Text style={styles.tableCellSetNum}>{String(s.set).padStart(2, '0')}</Text>
+                    </View>
+                    <View style={styles.tableCell}>
+                      <Text style={styles.tableCellText}>{isDistanceTime ? s.distance?.toFixed(1) : s.weight?.toFixed(1)}</Text>
+                    </View>
+                    <View style={styles.tableCell}>
+                      <Text style={styles.tableCellText}>{isDistanceTime ? s.time : s.reps}</Text>
+                    </View>
+                    <View style={[styles.tableCell, styles.actionCell]}>
+                      <View style={styles.checkIconSm}>
+                        <Check size={12} color={Colors.primary} strokeWidth={3} />
+                      </View>
+                      <TouchableOpacity onPress={() => removeSet(index)} style={styles.deleteSetActionSm}>
+                        <Trash2 size={16} color={Colors.error} strokeWidth={1.5} />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
           </View>
         )}
 
@@ -255,9 +292,10 @@ export function WorkoutScreen() {
                 <SetStepper
                   value={activeWorkout.currentSet.weight}
                   label={`ADJUST WEIGHT (${unit})`}
-                  step={2.5}
+                  step={settings.weightIncrement}
                   min={0}
                   decimals={1}
+                  allowCustomInput
                   onChange={(v) => setActiveCurrentSet({ weight: v })}
                 />
                 <SetStepper
@@ -295,7 +333,7 @@ export function WorkoutScreen() {
       </View>
 
       <TouchableOpacity style={styles.finishBtn} onPress={finishWorkout}>
-        <Text style={styles.finishBtnText}>FINISH WORKOUT</Text>
+        <Text style={styles.finishBtnText}>END WORKOUT</Text>
       </TouchableOpacity>
 
       <SelectExerciseModal
@@ -420,53 +458,78 @@ const styles = StyleSheet.create({
     padding: Spacing.md,
     gap: 10,
   },
-  logHeader: {
+  executionLogTitle: {
+    fontFamily: FontFamily.spaceGroteskSemiBold,
+    fontSize: 14,
+    color: Colors.onBackground,
+    marginBottom: 6,
+    letterSpacing: 0.5,
+  },
+  tableContainer: {
+    borderWidth: 1,
+    borderColor: Colors.outline,
+    borderRadius: BorderRadius.md,
+    overflow: 'hidden',
+  },
+  tableHeader: {
     flexDirection: 'row',
-    alignItems: 'center',
-    paddingBottom: 8,
+    backgroundColor: Colors.surfaceContainerHighest,
+    paddingVertical: 10,
     borderBottomWidth: 1,
     borderBottomColor: Colors.outline,
   },
-  logTitle: {
+  tableColHeader: {
     flex: 1,
-    fontFamily: FontFamily.spaceGroteskSemiBold,
-    fontSize: 12,
-    letterSpacing: 0.5,
-    color: Colors.onBackground,
-  },
-  logColLabel: {
-    width: 80,
-    fontFamily: FontFamily.interMedium,
-    fontSize: 9,
+    textAlign: 'center',
+    fontFamily: FontFamily.interSemiBold,
+    fontSize: 10,
     letterSpacing: 0.5,
     color: Colors.onSurfaceVariant,
-    textAlign: 'right',
   },
-  logRow: {
+  tableRow: {
     flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.outline,
+    backgroundColor: Colors.surfaceContainerLow,
     alignItems: 'center',
   },
-  logSetNum: {
+  tableRowLast: {
+    borderBottomWidth: 0,
+  },
+  tableCell: {
     flex: 1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tableCellText: {
     fontFamily: FontFamily.spaceGroteskSemiBold,
-    fontSize: 14,
+    fontSize: 15,
+    color: Colors.onBackground,
+  },
+  tableCellSetNum: {
+    fontFamily: FontFamily.spaceGroteskSemiBold,
+    fontSize: 13,
     color: Colors.onSurfaceVariant,
   },
-  logValue: {
-    width: 80,
-    fontFamily: FontFamily.spaceGroteskSemiBold,
-    fontSize: 16,
-    color: Colors.onBackground,
-    textAlign: 'right',
+  actionCell: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  checkIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+  checkIconSm: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: 'rgba(209,252,0,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: 8,
+  },
+  deleteSetActionSm: {
+    padding: 5,
+    backgroundColor: Colors.errorDim,
+    borderRadius: 12,
   },
   setCard: {
     backgroundColor: Colors.surfaceContainerLow,
@@ -545,6 +608,34 @@ const styles = StyleSheet.create({
     fontSize: 12,
     letterSpacing: 1,
     color: Colors.primary,
+  },
+  notesContainer: {
+    backgroundColor: Colors.surfaceContainerLow,
+    padding: Spacing.md,
+    borderRadius: BorderRadius.md,
+    marginBottom: Spacing.sm,
+    borderLeftWidth: 2,
+    borderLeftColor: Colors.primary,
+  },
+  notesLabel: {
+    fontFamily: FontFamily.interMedium,
+    fontSize: 10,
+    letterSpacing: 1,
+    color: Colors.onSurfaceVariant,
+    textTransform: 'uppercase',
+    marginBottom: 4,
+  },
+  notesText: {
+    fontFamily: FontFamily.interRegular,
+    fontSize: 14,
+    color: Colors.onBackground,
+    lineHeight: 20,
+  },
+  youtubeContainer: {
+    borderRadius: BorderRadius.md,
+    overflow: 'hidden',
+    marginBottom: Spacing.md,
+    backgroundColor: Colors.surfaceContainerHighest,
   },
 });
 

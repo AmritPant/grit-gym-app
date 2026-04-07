@@ -5,11 +5,29 @@ const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:3001').rep
 
 async function getAuthToken(): Promise<string | null> {
   const { data: { session } } = await supabase.auth.getSession();
-  return session?.access_token ?? null;
+  if (!session) return null;
+
+  // Proactively refresh if the token expires within the next 60 seconds
+  const expiresAt = session.expires_at ?? 0; // Unix timestamp in seconds
+  const nowSecs = Math.floor(Date.now() / 1000);
+  if (expiresAt - nowSecs < 60) {
+    const { data: refreshed, error } = await supabase.auth.refreshSession();
+    if (error || !refreshed.session) return null;
+    return refreshed.session.access_token;
+  }
+
+  return session.access_token;
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = await getAuthToken();
+  
+  // If no token, return empty results for GET requests to prevent auth errors
+  if (!token && (!options.method || options.method === 'GET')) {
+    console.warn('No auth token available, returning empty results');
+    return [] as T;
+  }
+  
   const res = await fetch(`${API_URL}${path}`, {
     ...options,
     headers: {
@@ -20,7 +38,15 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error((body as any).error ?? `Request failed: ${res.status}`);
+    const errorMsg = (body as any).error ?? `Request failed: ${res.status}`;
+    
+    // If it's an auth error, log it and don't throw to prevent app crashes
+    if (res.status === 401 || errorMsg.includes('token')) {
+      console.warn('Authentication error:', errorMsg);
+      return [] as T;
+    }
+    
+    throw new Error(errorMsg);
   }
   return res.json() as Promise<T>;
 }

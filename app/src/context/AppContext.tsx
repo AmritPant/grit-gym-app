@@ -28,6 +28,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   theme: 'dark',
   startOfWeek: 'Monday',
   autoSync: false,
+  weightIncrement: 2.5,
 };
 
 interface AppContextType {
@@ -46,6 +47,7 @@ interface AppContextType {
   updateWorkoutLog: (id: string, updates: Partial<WorkoutLog>) => Promise<void>;
   startWorkout: (exerciseId: string, plannedSets?: number) => void;
   logSet: (setLog: SetLog) => void;
+  removeSet: (setIndex: number) => void;
   finishWorkout: () => Promise<void>;
   cancelWorkout: () => void;
   setActiveCurrentSet: (patch: Partial<ActiveWorkout['currentSet']>) => void;
@@ -85,7 +87,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       try {
         const sRaw = await AsyncStorage.getItem(SETTINGS_KEY);
-        if (sRaw) setSettings(JSON.parse(sRaw));
+        // Merge with defaults so new fields (e.g. weightIncrement) are always present
+        if (sRaw) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(sRaw) });
 
         if (user) {
           // Try cloud first; fall back to user-scoped local cache
@@ -129,7 +132,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setExercises(next);
     const keys = user ? storageKeys(user.id) : { EXERCISES: '@grit_exercises_anonymous', WORKOUT_LOGS: '@grit_logs_anonymous' };
     await AsyncStorage.setItem(keys.EXERCISES, JSON.stringify(next));
-    if (user) await api.exercises.bulkUpsert(next);
+    if (user) {
+      try {
+        await api.exercises.bulkUpsert(next);
+      } catch (syncErr) {
+        console.warn('Failed to sync exercises to cloud, but saved locally:', syncErr);
+      }
+    }
   }, [exercises, user]);
 
   const updateExercise = useCallback(async (id: string, updates: Partial<ExerciseTemplate>) => {
@@ -137,7 +146,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setExercises(next);
     const keys = user ? storageKeys(user.id) : { EXERCISES: '@grit_exercises_anonymous', WORKOUT_LOGS: '@grit_logs_anonymous' };
     await AsyncStorage.setItem(keys.EXERCISES, JSON.stringify(next));
-    if (user) await api.exercises.bulkUpsert(next);
+    if (user) {
+      try {
+        await api.exercises.bulkUpsert(next);
+      } catch (syncErr) {
+        console.warn('Failed to sync exercises to cloud, but saved locally:', syncErr);
+      }
+    }
   }, [exercises, user]);
 
   const deleteExercise = useCallback(async (id: string) => {
@@ -145,57 +160,178 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setExercises(next);
     const keys = user ? storageKeys(user.id) : { EXERCISES: '@grit_exercises_anonymous', WORKOUT_LOGS: '@grit_logs_anonymous' };
     await AsyncStorage.setItem(keys.EXERCISES, JSON.stringify(next));
-    if (user) await api.exercises.bulkUpsert(next);
+    if (user) {
+      try {
+        await api.exercises.bulkUpsert(next);
+      } catch (syncErr) {
+        console.warn('Failed to sync exercises to cloud, but saved locally:', syncErr);
+      }
+    }
   }, [exercises, user]);
 
   const startWorkout = useCallback((exerciseId: string, plannedSets = 3) => {
+    // Find last used values for this exercise from workout logs
+    const exerciseLogs = workoutLogs
+      .filter(log => log.exerciseId === exerciseId)
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    let defaultWeight = 0;
+    let defaultReps = 0;
+    let defaultDistance = 0;
+    let defaultTime = 0;
+
+    if (exerciseLogs.length > 0 && exerciseLogs[0].sets.length > 0) {
+      // Use values from the most recent set
+      const lastSet = exerciseLogs[0].sets[exerciseLogs[0].sets.length - 1];
+      defaultWeight = lastSet.weight ?? 0;
+      defaultReps = lastSet.reps ?? 0;
+      defaultDistance = lastSet.distance ?? 0;
+      defaultTime = lastSet.time ?? 0;
+    }
+
     setActiveWorkout({
+      id: `log_${Date.now()}`,
       exerciseId,
       loggedSets: [],
       plannedSets,
       startTime: Date.now(),
-      currentSet: { weight: 40, reps: 10, distance: 5, time: 30 },
+      currentSet: { weight: defaultWeight, reps: defaultReps, distance: defaultDistance, time: defaultTime },
       restTimerActive: false,
       restTimeRemaining: 0,
+      restTimerEndTime: null,
     });
-  }, []);
+  }, [workoutLogs]);
 
   const logSet = useCallback((setLog: SetLog) => {
+    if (!activeWorkout) return;
+
+    const { exerciseId, loggedSets, startTime } = activeWorkout;
+    const newLoggedSets = [...loggedSets, setLog];
+
+    // Update active workout state immediately (including timer)
+    const restTime = settings.restTimerEnabled ? settings.restTimer : 0;
     setActiveWorkout(prev => {
       if (!prev) return prev;
       return {
         ...prev,
-        loggedSets: [...prev.loggedSets, setLog],
-        restTimerActive: true,
-        restTimeRemaining: settings.restTimerEnabled ? settings.restTimer : 0,
+        loggedSets: newLoggedSets,
+        restTimerActive: restTime > 0,
+        restTimeRemaining: restTime,
+        restTimerEndTime: restTime > 0 ? Date.now() + restTime * 1000 : null,
       };
     });
-  }, [settings.restTimer, settings.restTimerEnabled]);
+
+    // Save to storage asynchronously (don't block UI)
+    (async () => {
+      try {
+        // Calculate total volume (use != null so weight=0 is counted)
+        const totalVolume = newLoggedSets.reduce((sum, s) => {
+          if (s.weight != null && s.reps != null) return sum + s.weight * s.reps;
+          if (s.distance != null) return sum + s.distance;
+          if (s.time != null) return sum + s.time;
+          return sum;
+        }, 0);
+
+        // Create or update the workout log
+        const existingLogIndex = workoutLogs.findIndex(log => log.id === activeWorkout.id);
+
+        let nextLogs: WorkoutLog[];
+        const newLog: WorkoutLog = {
+          id: activeWorkout.id,
+          date: new Date().toISOString(),
+          exerciseId,
+          sets: newLoggedSets,
+          totalVolume,
+          durationSeconds: Math.floor((Date.now() - startTime) / 1000),
+        };
+
+        if (existingLogIndex >= 0) {
+          nextLogs = workoutLogs.map((log, idx) =>
+            idx === existingLogIndex ? newLog : log
+          );
+        } else {
+          nextLogs = [...workoutLogs, newLog];
+        }
+
+        setWorkoutLogs(nextLogs);
+        const keys = user ? storageKeys(user.id) : { EXERCISES: '@grit_exercises_anonymous', WORKOUT_LOGS: '@grit_logs_anonymous' };
+        await AsyncStorage.setItem(keys.WORKOUT_LOGS, JSON.stringify(nextLogs));
+        
+        // Only try to sync to cloud if user is authenticated
+        if (user) {
+          try {
+            await api.workoutLogs.bulkUpsert(nextLogs);
+          } catch (syncErr) {
+            console.warn('Failed to sync workout log to cloud, but saved locally:', syncErr);
+          }
+        }
+      } catch (e) {
+        console.error('Failed to save workout log:', e);
+      }
+    })();
+  }, [activeWorkout, workoutLogs, user, settings.restTimer, settings.restTimerEnabled]);
+
+  const removeSet = useCallback((setIndex: number) => {
+    if (!activeWorkout) return;
+
+    setActiveWorkout(prev => {
+      if (!prev) return prev;
+      const newLoggedSets = [...prev.loggedSets];
+      newLoggedSets.splice(setIndex, 1);
+      // Re-number sets
+      newLoggedSets.forEach((s, idx) => { s.set = idx + 1; });
+      return { ...prev, loggedSets: newLoggedSets };
+    });
+
+    // Save to storage asynchronously
+    (async () => {
+      try {
+        const existingLogIndex = workoutLogs.findIndex(log => log.id === activeWorkout.id);
+
+        if (existingLogIndex >= 0) {
+          const currentLog = workoutLogs[existingLogIndex];
+          const newLoggedSets = [...currentLog.sets];
+          newLoggedSets.splice(setIndex, 1);
+          newLoggedSets.forEach((s, idx) => { s.set = idx + 1; });
+
+          const totalVolume = newLoggedSets.reduce((sum, s) => {
+            if (s.weight != null && s.reps != null) return sum + s.weight * s.reps;
+            if (s.distance != null) return sum + s.distance;
+            if (s.time != null) return sum + s.time;
+            return sum;
+          }, 0);
+
+          const updatedLog = {
+            ...currentLog,
+            sets: newLoggedSets,
+            totalVolume,
+          };
+          const nextLogs = workoutLogs.map((log, idx) =>
+            idx === existingLogIndex ? updatedLog : log
+          );
+
+          setWorkoutLogs(nextLogs);
+          const keys = user ? storageKeys(user.id) : { EXERCISES: '@grit_exercises_anonymous', WORKOUT_LOGS: '@grit_logs_anonymous' };
+          await AsyncStorage.setItem(keys.WORKOUT_LOGS, JSON.stringify(nextLogs));
+          
+          if (user) {
+            try {
+              await api.workoutLogs.bulkUpsert(nextLogs);
+            } catch (syncErr) {
+              console.warn('Failed to sync workout log to cloud:', syncErr);
+            }
+          }
+        }
+      } catch (e) {
+        console.error('Failed to remove set:', e);
+      }
+    })();
+  }, [activeWorkout, workoutLogs, user]);
 
   const finishWorkout = useCallback(async () => {
-    if (!activeWorkout) return;
-    const { exerciseId, loggedSets, startTime } = activeWorkout;
-    const totalVolume = loggedSets.reduce((sum, s) => {
-      if (s.weight && s.reps) return sum + s.weight * s.reps;
-      if (s.distance) return sum + s.distance;
-      if (s.time) return sum + s.time;
-      return sum;
-    }, 0);
-    const newLog: WorkoutLog = {
-      id: `log_${Date.now()}`,
-      date: new Date().toISOString(),
-      exerciseId,
-      sets: loggedSets,
-      totalVolume,
-      durationSeconds: Math.floor((Date.now() - startTime) / 1000),
-    };
-    const next = [...workoutLogs, newLog];
-    setWorkoutLogs(next);
+    // Since we're auto-saving, this just clears the active workout
     setActiveWorkout(null);
-    const keys = user ? storageKeys(user.id) : { EXERCISES: '@grit_exercises_anonymous', WORKOUT_LOGS: '@grit_logs_anonymous' };
-    await AsyncStorage.setItem(keys.WORKOUT_LOGS, JSON.stringify(next));
-    if (user) await api.workoutLogs.bulkUpsert(next);
-  }, [activeWorkout, workoutLogs, user]);
+  }, []);
 
   const cancelWorkout = useCallback(() => {
     setActiveWorkout(null);
@@ -320,14 +456,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const setRestTimer = useCallback((remaining: number) => {
     setActiveWorkout(prev => {
       if (!prev) return prev;
-      return { ...prev, restTimeRemaining: remaining, restTimerActive: remaining > 0 };
+      return {
+        ...prev,
+        restTimeRemaining: remaining,
+        restTimerActive: remaining > 0,
+        restTimerEndTime: remaining > 0 ? prev.restTimerEndTime : null,
+      };
     });
   }, []);
 
   const deactivateRestTimer = useCallback(() => {
     setActiveWorkout(prev => {
       if (!prev) return prev;
-      return { ...prev, restTimerActive: false, restTimeRemaining: 0 };
+      return { ...prev, restTimerActive: false, restTimeRemaining: 0, restTimerEndTime: null };
     });
   }, []);
 
@@ -336,7 +477,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setWorkoutLogs(next);
     const keys = user ? storageKeys(user.id) : { EXERCISES: '@grit_exercises_anonymous', WORKOUT_LOGS: '@grit_logs_anonymous' };
     await AsyncStorage.setItem(keys.WORKOUT_LOGS, JSON.stringify(next));
-    if (user) await api.workoutLogs.bulkUpsert(next);
+    if (user) {
+      try {
+        await api.workoutLogs.bulkUpsert(next);
+      } catch (syncErr) {
+        console.warn('Failed to sync workout logs to cloud, but saved locally:', syncErr);
+      }
+    }
   }, [workoutLogs, user]);
 
   const updateWorkoutLog = useCallback(async (id: string, updates: Partial<WorkoutLog>) => {
@@ -346,7 +493,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setWorkoutLogs(next);
     const keys = user ? storageKeys(user.id) : { EXERCISES: '@grit_exercises_anonymous', WORKOUT_LOGS: '@grit_logs_anonymous' };
     await AsyncStorage.setItem(keys.WORKOUT_LOGS, JSON.stringify(next));
-    if (user) await api.workoutLogs.bulkUpsert(next);
+    if (user) {
+      try {
+        await api.workoutLogs.bulkUpsert(next);
+      } catch (syncErr) {
+        console.warn('Failed to sync workout logs to cloud, but saved locally:', syncErr);
+      }
+    }
   }, [workoutLogs, user]);
 
   if (!loaded) return null;
@@ -369,6 +522,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updateWorkoutLog,
         startWorkout,
         logSet,
+        removeSet,
         finishWorkout,
         cancelWorkout,
         setActiveCurrentSet,

@@ -20,6 +20,7 @@ export interface ExerciseTemplate {
   notes?: string;
   difficulty?: DifficultyLevel;
   subType?: string;
+  youtubeUrl?: string;
 }
 
 export interface SetLog {
@@ -48,6 +49,16 @@ export interface GritUser {
   avatarUrl?: string;
 }
 
+export const DEFAULT_SETTINGS: AppSettings = {
+  unit: 'metric',
+  restTimer: 120,
+  restTimerEnabled: true,
+  theme: 'dark',
+  startOfWeek: 'Monday',
+  autoSync: false,
+  weightIncrement: 2.5,
+};
+
 export interface AppSettings {
   unit: 'metric' | 'imperial';
   restTimer: number;
@@ -55,6 +66,7 @@ export interface AppSettings {
   theme: 'dark' | 'light';
   startOfWeek: 'Monday' | 'Sunday';
   autoSync: boolean;
+  weightIncrement: number;
 }
 
 export interface ActiveSet {
@@ -65,6 +77,7 @@ export interface ActiveSet {
 }
 
 export interface ActiveWorkout {
+  id: string;
   exerciseId: string;
   loggedSets: SetLog[];
   plannedSets: number;
@@ -72,4 +85,5 @@ export interface ActiveWorkout {
   currentSet: ActiveSet;
   restTimerActive: boolean;
   restTimeRemaining: number;
+  restTimerEndTime: number | null;
 }

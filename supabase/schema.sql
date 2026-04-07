@@ -16,11 +16,13 @@ create table if not exists exercises (
   notes text,
   difficulty integer,
   sub_type text,
+  youtube_url text,
   created_at timestamptz default now()
 );
 
 alter table exercises enable row level security;
 
+drop policy if exists "Users can manage their own exercises" on exercises;
 create policy "Users can manage their own exercises"
   on exercises for all
   using (auth.uid() = user_id);
@@ -42,6 +44,7 @@ create table if not exists workout_logs (
 
 alter table workout_logs enable row level security;
 
+drop policy if exists "Users can manage their own workout logs" on workout_logs;
 create policy "Users can manage their own workout logs"
   on workout_logs for all
   using (auth.uid() = user_id);

@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, TextInput } from 'react-native';
 import { Minus, Plus } from 'lucide-react-native';
 import { Colors, FontFamily, Spacing } from '../constants/theme';
 
@@ -10,6 +10,7 @@ interface SetStepperProps {
   min?: number;
   max?: number;
   decimals?: number;
+  allowCustomInput?: boolean;
   onChange: (value: number) => void;
 }
 
@@ -20,8 +21,12 @@ export function SetStepper({
   min = 0,
   max = 9999,
   decimals = 0,
+  allowCustomInput = false,
   onChange,
 }: SetStepperProps) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [inputValue, setInputValue] = useState('');
+
   const decrement = () => {
     const next = parseFloat((value - step).toFixed(decimals));
     if (next >= min) onChange(next);
@@ -30,6 +35,28 @@ export function SetStepper({
   const increment = () => {
     const next = parseFloat((value + step).toFixed(decimals));
     if (next <= max) onChange(next);
+  };
+
+  const handleInputChange = (text: string) => {
+    // Allow only numbers and one decimal point
+    const sanitized = text.replace(/[^0-9.]/g, '');
+    const parts = sanitized.split('.');
+    if (parts.length > 2) return; // Don't allow more than one decimal point
+    setInputValue(sanitized);
+  };
+
+  const handleInputSubmit = () => {
+    const numValue = parseFloat(inputValue);
+    if (!isNaN(numValue)) {
+      const clamped = Math.max(min, Math.min(max, numValue));
+      onChange(parseFloat(clamped.toFixed(decimals)));
+    }
+    setIsEditing(false);
+    setInputValue('');
+  };
+
+  const handleInputBlur = () => {
+    handleInputSubmit();
   };
 
   const displayValue = decimals > 0 ? value.toFixed(decimals) : String(value);
@@ -41,9 +68,29 @@ export function SetStepper({
           <Minus size={18} color={Colors.primary} strokeWidth={2.5} />
         </TouchableOpacity>
 
-        <View style={styles.valueContainer}>
-          <Text style={styles.value}>{displayValue}</Text>
-        </View>
+        <TouchableOpacity
+          style={styles.valueContainer}
+          onPress={allowCustomInput ? () => {
+            setIsEditing(true);
+            setInputValue(displayValue);
+          } : undefined}
+          activeOpacity={allowCustomInput ? 0.7 : 1}
+        >
+          {isEditing && allowCustomInput ? (
+            <TextInput
+              style={styles.input}
+              value={inputValue}
+              onChangeText={handleInputChange}
+              onBlur={handleInputBlur}
+              onSubmitEditing={handleInputSubmit}
+              keyboardType="decimal-pad"
+              autoFocus
+              selectTextOnFocus
+            />
+          ) : (
+            <Text style={styles.value}>{displayValue}</Text>
+          )}
+        </TouchableOpacity>
 
         <TouchableOpacity style={styles.btn} onPress={increment} activeOpacity={0.7}>
           <Plus size={18} color={Colors.primary} strokeWidth={2.5} />
@@ -91,6 +138,15 @@ const styles = StyleSheet.create({
     fontSize: 26,
     color: Colors.onBackground,
     letterSpacing: -0.5,
+  },
+  input: {
+    fontFamily: FontFamily.spaceGroteskBold,
+    fontSize: 22,
+    color: Colors.onBackground,
+    letterSpacing: -0.5,
+    minWidth: 60,
+    textAlign: 'center',
+    padding: 0,
   },
   label: {
     fontFamily: FontFamily.interMedium,

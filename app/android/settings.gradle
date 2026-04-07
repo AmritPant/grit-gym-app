@@ -10,8 +10,6 @@ pluginManagement {
   }
 }
 
-plugins { id("com.facebook.react.settings") }
-
 def getRNMinorVersion() {
   def version = providers.exec {
     commandLine("node", "-e", "console.log(require('react-native/package.json').version);")
@@ -24,6 +22,7 @@ def getRNMinorVersion() {
 }
 
 if (getRNMinorVersion() >= 75) {
+  plugins { id("com.facebook.react.settings") }
   extensions.configure(com.facebook.react.ReactSettingsExtension) { ex ->
     if (System.getenv('EXPO_UNSTABLE_CORE_AUTOLINKING') == '1') {
       println('\u001B[32mUsing expo-modules-autolinking as core autolinking source\u001B[0m')

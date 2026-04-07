@@ -32,6 +32,7 @@ export function AddExerciseModal({ visible, onClose, onAdd, onUpdate, initialExe
   const [category, setCategory] = useState<ExerciseCategory>(initialExercise?.category ?? 'Chest');
   const [type, setType] = useState<ExerciseType>(initialExercise?.type ?? 'weight_reps');
   const [notes, setNotes] = useState(initialExercise?.notes ?? '');
+  const [youtubeUrl, setYoutubeUrl] = useState(initialExercise?.youtubeUrl ?? '');
   const [focusedField, setFocusedField] = useState<string | null>(null);
 
   React.useEffect(() => {
@@ -40,6 +41,7 @@ export function AddExerciseModal({ visible, onClose, onAdd, onUpdate, initialExe
       setCategory(initialExercise?.category ?? 'Chest');
       setType(initialExercise?.type ?? 'weight_reps');
       setNotes(initialExercise?.notes ?? '');
+      setYoutubeUrl(initialExercise?.youtubeUrl ?? '');
     }
   }, [visible, initialExercise]);
 
@@ -51,6 +53,7 @@ export function AddExerciseModal({ visible, onClose, onAdd, onUpdate, initialExe
         category,
         type,
         notes: notes.trim() || undefined,
+        youtubeUrl: youtubeUrl.trim() || undefined,
         subType: type === 'weight_reps' ? 'Strength' : 'Cardio',
       });
     } else {
@@ -60,6 +63,7 @@ export function AddExerciseModal({ visible, onClose, onAdd, onUpdate, initialExe
         category,
         type,
         notes: notes.trim() || undefined,
+        youtubeUrl: youtubeUrl.trim() || undefined,
         difficulty: 1,
         subType: type === 'weight_reps' ? 'Strength' : 'Cardio',
       });
@@ -153,6 +157,21 @@ export function AddExerciseModal({ visible, onClose, onAdd, onUpdate, initialExe
               multiline
               numberOfLines={3}
               textAlignVertical="top"
+            />
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.fieldLabel}>YOUTUBE LINK (OPTIONAL)</Text>
+            <TextInput
+              style={[styles.input, focusedField === 'youtubeUrl' && styles.inputFocused]}
+              placeholder="e.g. https://youtu.be/..."
+              placeholderTextColor={Colors.onSurfaceMuted}
+              value={youtubeUrl}
+              onChangeText={setYoutubeUrl}
+              onFocus={() => setFocusedField('youtubeUrl')}
+              onBlur={() => setFocusedField(null)}
+              autoCapitalize="none"
+              keyboardType="url"
             />
           </View>
         </ScrollView>
